@@ -40,6 +40,14 @@ export const settings = readPyxisConfig(
   }),
 );
 
+export const ldapSettings = {
+  sourceInstances: ['internal'],
+  url: 'ldaps://directory.example.test',
+  baseDn: 'ou=users,dc=example,dc=test',
+  bindDn: 'cn=reader,dc=example,dc=test',
+  bindPassword: 'test-password',
+};
+
 export function fixtureClient(data = baseline): PyxisReadClient {
   const found = <T>(record?: T) =>
     record

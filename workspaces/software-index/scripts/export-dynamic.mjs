@@ -67,21 +67,21 @@ if (result.status !== 0) {
   process.exit(result.status ?? 1);
 }
 
-const zodSourceDirectory = resolve(
-  'plugins/catalog-backend-module-pyxis/dist-dynamic/node_modules/zod/src',
-);
-if (!frontend)
+if (!frontend) {
+  const dependencies = resolve(directory, 'dist-dynamic/node_modules');
   for (const testDirectory of [
-    'v3/tests',
-    'v4/classic/tests',
-    'v4/core/tests',
-    'v4/mini/tests',
+    'zod/src/v3/tests',
+    'zod/src/v4/classic/tests',
+    'zod/src/v4/core/tests',
+    'zod/src/v4/mini/tests',
+    'strict-event-emitter-types/types/test',
   ]) {
-    rmSync(resolve(zodSourceDirectory, testDirectory), {
+    rmSync(resolve(dependencies, testDirectory), {
       recursive: true,
       force: true,
     });
   }
+}
 
 if (frontend) {
   // The pinned frontend exporter bundles local runtime code; type-only common

@@ -190,6 +190,7 @@ export function verifyExport() {
     'Fixtures, test material or secrets in exported package',
   );
   const require = createRequire(join(exportDirectory, 'package.json'));
+  assertInsideExport(require.resolve('ldapts'), 'LDAP runtime dependency');
   const feature = require(resolve(exportDirectory, pkg.main)).default;
   assert.equal(
     feature?.$$type,
