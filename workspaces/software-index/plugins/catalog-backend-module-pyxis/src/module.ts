@@ -26,6 +26,8 @@ import {
 } from '@red-hat-developer-hub/backstage-plugin-pyxis-node';
 import { CatalogInventory } from './catalogInventory';
 import { PyxisChiProcessor, type PyxisChiRuntime } from './chiProcessor';
+import { createPyxisLdapLookup } from './ldap';
+import { PyxisLdapUserProcessor } from './ldapUserProcessor';
 import { PyxisProvider } from './provider';
 import { PyxisRelationshipProcessor } from './processor';
 
@@ -54,6 +56,10 @@ export const catalogModulePyxis = createBackendModule({
         lifecycle,
       }) {
         const settings = readPyxisConfig(config);
+        const ldap = await createPyxisLdapLookup(
+          config,
+          Object.keys(settings.providers),
+        );
         const providers: PyxisProvider[] = [];
         const clients: PyxisClient[] = [];
         const chiRuntimes: Record<string, PyxisChiRuntime> = {};
@@ -116,6 +122,11 @@ export const catalogModulePyxis = createBackendModule({
         catalog.addProcessor(
           new PyxisChiProcessor(chiRuntimes, shutdown.signal),
         );
+        if (ldap) {
+          catalog.addProcessor(
+            new PyxisLdapUserProcessor(ldap, shutdown.signal, logger),
+          );
+        }
       },
     });
   },

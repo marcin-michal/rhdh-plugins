@@ -33,6 +33,7 @@
     "@red-hat-developer-hub/backstage-plugin-pyxis-common": "workspace:^",
     "@red-hat-developer-hub/backstage-plugin-pyxis-node": "workspace:^",
     "@red-hat-developer-hub/backstage-plugin-software-index-common": "workspace:^",
+    "ldapts": "9.3.6",
     "zod": "3.25.76"
   },
   "devDependencies": {

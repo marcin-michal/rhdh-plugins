@@ -87,6 +87,27 @@ environment before running `yarn start`.
 The catalog module reports `pyxis-invalid-tls-material` at startup if the
 passphrase for an encrypted key is missing or incorrect.
 
+### LDAP user enrichment
+
+Uncomment `catalog.pyxisLdap` in the [configuration example](plugins/catalog-backend-module-pyxis/app-config.dynamic.yaml)
+and list the Pyxis provider instances that use the same directory in
+`sourceInstances`. Supply an LDAPS URL, the active user subtree's base DN,
+and a simple bind DN and password. The bind account needs search access to
+`rhatUUID` and read access to `rhatUUID`, `cn`, and `rhatPrimaryMail`.
+Omit `caFile` to use the backend's default TLS trust store. Supply
+`certificateFile` and `keyFile` together when the server requires a client
+certificate.
+
+The catalog processor looks up each Pyxis user ID as an LDAP `rhatUUID`.
+It publishes the LDAP name as the user's catalog display name and title, and
+stores the address in `spec.ldap.email` outside Backstage's email sign-in field.
+A successful empty search sets `spec.ldap.notFound` to `true`. Directory errors
+and ambiguous results keep the last confirmed data when available.
+
+The catalog's regular processing passes refresh existing users. The processor
+caches confirmed results for one hour and retries inconclusive searches after
+five minutes on a subsequent pass.
+
 ### Catalog identity during upgrades
 
 Keep the deployed Pyxis instance ID in both configuration sections. The example

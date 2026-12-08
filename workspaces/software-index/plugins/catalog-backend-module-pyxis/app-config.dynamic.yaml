@@ -8,6 +8,16 @@ pyxis:
       keyPassphrase: ${PYXIS_KEY_PASSPHRASE}
       caFile: ${PYXIS_CA_FILE}
 catalog:
+  # Optional LDAP enrichment for the listed Pyxis providers.
+  # pyxisLdap:
+  #   sourceInstances: [internal]
+  #   url: ${PYXIS_LDAP_URL}
+  #   baseDn: ${PYXIS_LDAP_BASE_DN}
+  #   bindDn: ${PYXIS_LDAP_BIND_DN}
+  #   bindPassword: ${PYXIS_LDAP_BIND_PASSWORD}
+  #   caFile: ${PYXIS_LDAP_CA_FILE}
+  #   certificateFile: ${PYXIS_LDAP_CERTIFICATE_FILE}
+  #   keyFile: ${PYXIS_LDAP_KEY_FILE}
   providers:
     pyxis:
       internal:

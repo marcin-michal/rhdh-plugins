@@ -42,6 +42,19 @@ export interface Config {
     };
   };
   catalog?: {
+    /** @visibility backend */
+    pyxisLdap?: {
+      sourceInstances: string[];
+      url: string;
+      baseDn: string;
+      bindDn: string;
+      /** @visibility secret */
+      bindPassword: string;
+      caFile?: string;
+      certificateFile?: string;
+      /** @visibility secret */
+      keyFile?: string;
+    };
     providers?: {
       /** @visibility backend */
       pyxis?: {

@@ -29,10 +29,15 @@ import {
   TestDatabases,
 } from '@backstage/backend-test-utils';
 import { catalogProcessingExtensionPoint } from '@backstage/plugin-catalog-node';
-import type { Entity } from '@backstage/catalog-model';
+import { stringifyEntityRef, type Entity } from '@backstage/catalog-model';
+import { Client, EqualityFilter } from 'ldapts';
 import { MockAgent, setGlobalDispatcher } from 'undici';
-import { PyxisClient } from '@red-hat-developer-hub/backstage-plugin-pyxis-node';
-import { baseline, settings } from './testSupport';
+import { PYXIS_ANNOTATIONS } from '@red-hat-developer-hub/backstage-plugin-pyxis-common';
+import {
+  PyxisClient,
+  sourceRef,
+} from '@red-hat-developer-hub/backstage-plugin-pyxis-node';
+import { baseline, ldapSettings, settings } from './testSupport';
 import module from './index';
 
 const databases = TestDatabases.create({ ids: ['SQLITE_3', 'POSTGRES_16'] });
@@ -44,6 +49,10 @@ const selected =
 describe.each(selected)(
   'processed-catalog-graph preservation-recovery processed catalog graph and restart on %s',
   databaseId => {
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
     it.each(['redhat-only', 'redhat-or-unlabeled'] as const)(
       'preserves nine source entities and their relationships across failure, recovery and restart with %s',
       async initialPolicy => {
@@ -63,7 +72,34 @@ describe.each(selected)(
                   ({ vendor_label: _vendor, ...record }) => record,
                 ),
               };
-        const runBackend = async (vendorPolicy = initialPolicy) => {
+        jest.spyOn(Client.prototype, 'bind').mockResolvedValue();
+        jest.spyOn(Client.prototype, 'unbind').mockResolvedValue();
+        const search = jest
+          .spyOn(Client.prototype, 'search')
+          .mockImplementation(async (_, options) => {
+            const filter = options?.filter;
+            if (!(filter instanceof EqualityFilter)) {
+              throw new Error('Expected an LDAP equality filter');
+            }
+            return {
+              searchEntries:
+                filter.value === 'person-A'
+                  ? [
+                      {
+                        dn: 'cn=sample,ou=users,dc=example,dc=test',
+                        rhatUUID: 'person-A',
+                        cn: 'Sample Person',
+                        rhatPrimaryMail: 'sample@example.test',
+                      },
+                    ]
+                  : [],
+              searchReferences: [],
+            };
+          });
+        const runBackend = async (
+          vendorPolicy = initialPolicy,
+          enableLdap = false,
+        ) => {
           const agent = new MockAgent();
           agent.disableNetConnect();
           agent.enableNetConnect(/^(localhost|127\.0\.0\.1):\d+$/);
@@ -170,6 +206,7 @@ describe.each(selected)(
                     rules: [{ allow: ['Resource', 'Group', 'User'] }],
                     processingInterval: { seconds: 1 },
                     providers: { pyxis: { internal: { vendorPolicy } } },
+                    ...(enableLdap ? { pyxisLdap: ldapSettings } : {}),
                   },
                   pyxis: {
                     sources: { internal: { ...settings.sources.internal } },
@@ -196,7 +233,9 @@ describe.each(selected)(
             if (!task) throw new Error('provider was not scheduled');
             await task.fn(new AbortController().signal);
           };
-          const settle = async () => {
+          const settle = async (
+            ready: (entities: Entity[]) => boolean = () => true,
+          ) => {
             const deadline = Date.now() + 30000;
             let entities: Entity[] = [];
             while (Date.now() < deadline) {
@@ -206,7 +245,8 @@ describe.each(selected)(
                 entities
                   .flatMap(entity => entity.relations ?? [])
                   .filter(relation => relation.type === 'pyxisHasRepository')
-                  .length === 3
+                  .length === 3 &&
+                ready(entities)
               )
                 return entities;
               await delay(100);
@@ -299,15 +339,55 @@ describe.each(selected)(
           await first.synchronize();
           await first.settle();
           first.agent.assertNoPendingInterceptors();
+          expect(search).not.toHaveBeenCalled();
         } finally {
           await first.backend.stop();
         }
         // A broad-to-strict change preserves previously admitted unlabeled projections.
-        const restarted = await runBackend('redhat-only');
+        const restarted = await runBackend('redhat-only', true);
         try {
           expect(await restarted.query()).toHaveLength(10);
           await restarted.synchronize();
-          expect(await restarted.settle()).toHaveLength(10);
+          const entities = await restarted.settle(
+            values => values.filter(entity => entity.spec?.ldap).length === 2,
+          );
+          const member = entities.find(
+            entity =>
+              entity.metadata.annotations?.[PYXIS_ANNOTATIONS.sourceId] ===
+              'person-A',
+          );
+          expect(member).toBeDefined();
+          const memberRef = sourceRef({
+            kind: 'user',
+            sourceInstance: 'internal',
+            id: 'person-A',
+          });
+          const teamRef = sourceRef({
+            kind: 'team',
+            sourceInstance: 'internal',
+            id: baseline.teams[0]._id,
+          });
+          expect(stringifyEntityRef(member!)).toBe(memberRef);
+          expect(member).toMatchObject({
+            metadata: { title: 'Sample Person' },
+            spec: {
+              memberOf: [teamRef],
+              profile: { displayName: 'Sample Person' },
+              ldap: { email: 'sample@example.test' },
+            },
+          });
+          expect(member?.spec?.profile).not.toHaveProperty('email');
+          expect(member?.relations).toContainEqual({
+            type: 'memberOf',
+            targetRef: teamRef,
+          });
+          expect(
+            entities.find(
+              entity =>
+                entity.metadata.annotations?.[PYXIS_ANNOTATIONS.sourceId] ===
+                'person-B',
+            )?.spec?.ldap,
+          ).toEqual({ notFound: true });
           restarted.agent.assertNoPendingInterceptors();
         } finally {
           await restarted.backend.stop();
