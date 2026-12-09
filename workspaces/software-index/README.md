@@ -94,9 +94,8 @@ and list the Pyxis provider instances that use the same directory in
 `sourceInstances`. Supply an LDAPS URL, the active user subtree's base DN,
 and a simple bind DN and password. The bind account needs search access to
 `rhatUUID` and read access to `rhatUUID`, `cn`, and `rhatPrimaryMail`.
-Omit `caFile` to use the backend's default TLS trust store. Supply
-`certificateFile` and `keyFile` together when the server requires a client
-certificate.
+Set `caFile` to the CA bundle that verifies the LDAP server. Omit it to use
+the backend's default TLS trust store.
 
 The catalog processor looks up each Pyxis user ID as an LDAP `rhatUUID`.
 It publishes the LDAP name as the user's catalog display name and title, and
@@ -107,6 +106,9 @@ and ambiguous results keep the last confirmed data when available.
 The catalog's regular processing passes refresh existing users. The processor
 caches confirmed results for one hour and retries inconclusive searches after
 five minutes on a subsequent pass.
+
+Each backend process reuses up to two bound LDAP sessions. Idle sessions close
+after one minute. A failed connection or bind pauses new binds for 30 seconds.
 
 ### Catalog identity during upgrades
 

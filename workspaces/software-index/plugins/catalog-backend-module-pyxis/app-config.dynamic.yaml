@@ -16,8 +16,6 @@ catalog:
   #   bindDn: ${PYXIS_LDAP_BIND_DN}
   #   bindPassword: ${PYXIS_LDAP_BIND_PASSWORD}
   #   caFile: ${PYXIS_LDAP_CA_FILE}
-  #   certificateFile: ${PYXIS_LDAP_CERTIFICATE_FILE}
-  #   keyFile: ${PYXIS_LDAP_KEY_FILE}
   providers:
     pyxis:
       internal:
