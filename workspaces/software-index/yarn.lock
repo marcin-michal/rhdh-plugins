@@ -8316,6 +8316,7 @@ __metadata:
     jest: "npm:30.3.0"
     knex: "npm:3.1.0"
     ldapts: "npm:9.3.6"
+    tarn: "npm:3.0.2"
     undici: "npm:7.24.7"
     zod: "npm:3.25.76"
   languageName: unknown
@@ -27270,7 +27271,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"tarn@npm:^3.0.2":
+"tarn@npm:3.0.2, tarn@npm:^3.0.2":
   version: 3.0.2
   resolution: "tarn@npm:3.0.2"
   checksum: 10c0/ea2344e3d21936111176375bd6f34eba69a38ef1bc59434d523fd313166f8a28a47b0a847846c119f72dcf2c1e1231596d74ac3fcfc3cc73966b3d293a327269

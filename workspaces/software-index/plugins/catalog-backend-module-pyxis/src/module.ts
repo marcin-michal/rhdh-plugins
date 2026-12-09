@@ -70,6 +70,7 @@ export const catalogModulePyxis = createBackendModule({
           await Promise.all([
             ...providers.map(provider => provider.close()),
             ...clients.map(client => client.close()),
+            ldap?.close(),
           ]);
         });
 
@@ -113,6 +114,7 @@ export const catalogModulePyxis = createBackendModule({
           await Promise.all([
             ...providers.map(provider => provider.close()),
             ...clients.map(client => client.close()),
+            ldap?.close(),
           ]);
           throw error;
         }

@@ -14,14 +14,20 @@
  * limitations under the License.
  */
 
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { ConfigReader } from '@backstage/config';
 import type { Entity } from '@backstage/catalog-model';
 import type { CatalogProcessorCache } from '@backstage/plugin-catalog-node';
 import { mockServices } from '@backstage/backend-test-utils';
-import type { JsonObject, JsonValue } from '@backstage/types';
+import {
+  createDeferred,
+  type JsonObject,
+  type JsonValue,
+} from '@backstage/types';
 import {
   Client,
   EqualityFilter,
+  InvalidCredentialsError,
   SizeLimitExceededError,
   type SearchResult,
 } from 'ldapts';
@@ -39,12 +45,35 @@ function config(overrides: JsonObject = {}) {
 
 describe('Pyxis LDAP lookup', () => {
   const signal = new AbortController().signal;
+  const directories: PyxisLdapLookup[] = [];
+  const bound = new Set<Client>();
+
+  async function createDirectory() {
+    const ldap = (await createPyxisLdapLookup(config(), ['internal']))!;
+    directories.push(ldap);
+    return ldap;
+  }
 
   beforeEach(() => {
-    jest.spyOn(Client.prototype, 'bind').mockResolvedValue();
-    jest.spyOn(Client.prototype, 'unbind').mockResolvedValue();
+    jest
+      .spyOn(Client.prototype, 'isBound', 'get')
+      .mockImplementation(function isBound(this: Client) {
+        return bound.has(this);
+      });
+    jest
+      .spyOn(Client.prototype, 'bind')
+      .mockImplementation(async function bind(this: Client) {
+        bound.add(this);
+      });
+    jest
+      .spyOn(Client.prototype, 'unbind')
+      .mockImplementation(async function unbind(this: Client) {
+        bound.delete(this);
+      });
   });
-  afterEach(() => {
+  afterEach(async () => {
+    await Promise.all(directories.splice(0).map(ldap => ldap.close()));
+    bound.clear();
     jest.restoreAllMocks();
   });
 
@@ -58,13 +87,21 @@ describe('Pyxis LDAP lookup', () => {
     { url: 'ldap://directory.example.test' },
     { url: 'not a URL' },
     { bindDn: 'EXTERNAL' },
-    { certificateFile: '/unused/cert' },
     { sourceInstances: ['unconfigured'] },
   ])('rejects an invalid configuration %j', async overrides => {
     await expect(
       createPyxisLdapLookup(config(overrides), ['internal']),
     ).rejects.toThrow('catalog.pyxisLdap');
     expect(Client.prototype.bind).not.toHaveBeenCalled();
+  });
+
+  it('rejects client certificate and key settings in LDAP configuration', async () => {
+    await expect(
+      createPyxisLdapLookup(
+        config({ certificateFile: '/unused/cert', keyFile: '/unused/key' }),
+        ['internal'],
+      ),
+    ).rejects.toThrow('Invalid catalog.pyxisLdap configuration');
   });
 
   it('searches by the literal Pyxis ID and uses only the selected LDAP attributes', async () => {
@@ -80,7 +117,7 @@ describe('Pyxis LDAP lookup', () => {
       ],
       searchReferences: [],
     });
-    const ldap = (await createPyxisLdapLookup(config(), ['internal']))!;
+    const ldap = await createDirectory();
     await expect(ldap.lookup(id, signal)).resolves.toEqual({
       state: 'found',
       displayName: 'Sample Person',
@@ -101,7 +138,7 @@ describe('Pyxis LDAP lookup', () => {
     );
     expect(search.mock.calls[0][1]?.filter).toBeInstanceOf(EqualityFilter);
     expect(search.mock.calls[0][1]?.sizeLimit).toBeUndefined();
-    expect(Client.prototype.unbind).toHaveBeenCalledTimes(1);
+    expect(Client.prototype.unbind).not.toHaveBeenCalled();
   });
 
   it('returns a unique match with just its usable attributes', async () => {
@@ -116,7 +153,7 @@ describe('Pyxis LDAP lookup', () => {
       ],
       searchReferences: [],
     });
-    const ldap = (await createPyxisLdapLookup(config(), ['internal']))!;
+    const ldap = await createDirectory();
     await expect(ldap.lookup('person-A', signal)).resolves.toEqual({
       state: 'found',
       displayName: 'Sample Person',
@@ -139,7 +176,7 @@ describe('Pyxis LDAP lookup', () => {
     ];
     inconclusive.forEach(result => search.mockResolvedValueOnce(result));
 
-    const ldap = (await createPyxisLdapLookup(config(), ['internal']))!;
+    const ldap = await createDirectory();
     await expect(ldap.lookup('person-A', signal)).resolves.toEqual({
       state: 'not-found',
     });
@@ -149,7 +186,105 @@ describe('Pyxis LDAP lookup', () => {
     for (const _ of inconclusive) {
       await expect(ldap.lookup('person-A', signal)).resolves.toBeUndefined();
     }
-    expect(Client.prototype.unbind).toHaveBeenCalledTimes(5);
+    expect(Client.prototype.bind).toHaveBeenCalledTimes(1);
+    expect(Client.prototype.unbind).not.toHaveBeenCalled();
+  });
+
+  it('serves a burst with two bound sessions and closes them on shutdown', async () => {
+    let active = 0;
+    let peak = 0;
+    const search = jest
+      .spyOn(Client.prototype, 'search')
+      .mockImplementation(async () => {
+        active += 1;
+        peak = Math.max(peak, active);
+        await nextTurn();
+        active -= 1;
+        return { searchEntries: [], searchReferences: [] };
+      });
+    const ldap = await createDirectory();
+    const results = await Promise.all(
+      Array.from({ length: 8 }, (_, index) =>
+        ldap.lookup(`person-${index}`, signal),
+      ),
+    );
+
+    expect(results).toEqual(Array(8).fill({ state: 'not-found' }));
+    expect(search).toHaveBeenCalledTimes(8);
+    expect(peak).toBe(2);
+    expect(Client.prototype.bind).toHaveBeenCalledTimes(2);
+    expect(Client.prototype.unbind).not.toHaveBeenCalled();
+
+    await ldap.close();
+    expect(Client.prototype.unbind).toHaveBeenCalledTimes(2);
+    await expect(
+      ldap.lookup('after-shutdown', signal),
+    ).resolves.toBeUndefined();
+    expect(search).toHaveBeenCalledTimes(8);
+  });
+
+  it('binds again when the directory closes an idle session', async () => {
+    jest.spyOn(Client.prototype, 'search').mockResolvedValue({
+      searchEntries: [],
+      searchReferences: [],
+    });
+    const ldap = await createDirectory();
+    await ldap.lookup('person-A', signal);
+    bound.clear();
+
+    await expect(ldap.lookup('person-B', signal)).resolves.toEqual({
+      state: 'not-found',
+    });
+    expect(Client.prototype.bind).toHaveBeenCalledTimes(2);
+  });
+
+  it('skips a queued search when its caller aborts', async () => {
+    const finish = createDeferred<void>();
+    const search = jest
+      .spyOn(Client.prototype, 'search')
+      .mockImplementation(async () => {
+        await finish;
+        return { searchEntries: [], searchReferences: [] };
+      });
+    const ldap = await createDirectory();
+    const active = Promise.all([
+      ldap.lookup('person-A', signal),
+      ldap.lookup('person-B', signal),
+    ]);
+    await nextTurn();
+
+    const controller = new AbortController();
+    const cancelled = ldap.lookup('person-C', controller.signal);
+    controller.abort();
+    const result = await cancelled.finally(() => finish.resolve());
+    await active;
+
+    expect(result).toBeUndefined();
+    expect(search).toHaveBeenCalledTimes(2);
+  });
+
+  it('pauses new binds briefly after a bind failure', async () => {
+    const now = jest.spyOn(Date, 'now').mockReturnValue(0);
+    const bind = jest.mocked(Client.prototype.bind);
+    bind.mockRejectedValueOnce(new InvalidCredentialsError());
+    const search = jest.spyOn(Client.prototype, 'search').mockResolvedValue({
+      searchEntries: [],
+      searchReferences: [],
+    });
+    const ldap = await createDirectory();
+
+    await expect(ldap.lookup('person-A', signal)).rejects.toBeInstanceOf(
+      InvalidCredentialsError,
+    );
+    await expect(ldap.lookup('person-B', signal)).resolves.toBeUndefined();
+    expect(bind).toHaveBeenCalledTimes(1);
+    expect(search).not.toHaveBeenCalled();
+
+    now.mockReturnValue(30_000);
+    await expect(ldap.lookup('person-B', signal)).resolves.toEqual({
+      state: 'not-found',
+    });
+    expect(bind).toHaveBeenCalledTimes(2);
   });
 
   it('uses different cache keys for different directory or bind identities', async () => {
@@ -203,7 +338,12 @@ describe('Pyxis LDAP user processor', () => {
       Parameters<PyxisLdapLookup['lookup']>
     >();
     const processor = new PyxisLdapUserProcessor(
-      { sourceInstances: new Set(['internal']), cacheKey: 'ldap', lookup },
+      {
+        sourceInstances: new Set(['internal']),
+        cacheKey: 'ldap',
+        close: jest.fn(),
+        lookup,
+      },
       new AbortController().signal,
       mockServices.logger.mock(),
       () => now,

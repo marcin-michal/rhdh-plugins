@@ -20,7 +20,12 @@ import { isIP } from 'node:net';
 import { createSecureContext } from 'node:tls';
 import type { Config } from '@backstage/config';
 import { Client, EqualityFilter, type Entry } from 'ldapts';
+import { Pool } from 'tarn';
 import { z } from 'zod';
+
+const MAX_CONNECTIONS = 2;
+const CONNECTION_IDLE_MS = 60_000;
+const BIND_RETRY_MS = 30_000;
 
 const distinguishedName = z.string().regex(/^[^=]+=/);
 const ldapConfigSchema = z
@@ -47,13 +52,8 @@ const ldapConfigSchema = z
     bindDn: distinguishedName,
     bindPassword: z.string().min(1),
     caFile: z.string().min(1).optional(),
-    certificateFile: z.string().min(1).optional(),
-    keyFile: z.string().min(1).optional(),
   })
-  .strict()
-  .refine(value => Boolean(value.certificateFile) === Boolean(value.keyFile), {
-    path: ['certificateFile'],
-  });
+  .strict();
 
 export const ldapLookupResultSchema = z.discriminatedUnion('state', [
   z.object({
@@ -76,6 +76,7 @@ export type LdapLookupResult = z.infer<typeof ldapLookupResultSchema>;
 export interface PyxisLdapLookup {
   sourceInstances: ReadonlySet<string>;
   cacheKey: string;
+  close(): Promise<void>;
   lookup(
     userId: string,
     signal: AbortSignal,
@@ -127,23 +128,14 @@ export async function createPyxisLdapLookup(
     );
   }
 
-  const [ca, cert, key] = await Promise.all(
-    [settings.caFile, settings.certificateFile, settings.keyFile].map(path =>
-      path ? readFile(path) : undefined,
-    ),
-  ).catch(() => {
-    throw new Error('Could not read catalog.pyxisLdap TLS files');
-  });
   let secureContext;
   try {
     secureContext = createSecureContext({
-      ca,
-      cert,
-      key,
+      ca: settings.caFile ? await readFile(settings.caFile) : undefined,
       minVersion: 'TLSv1.2',
     });
   } catch {
-    throw new Error('Invalid catalog.pyxisLdap TLS material');
+    throw new Error('Could not initialize catalog.pyxisLdap TLS trust');
   }
 
   const url = new URL(settings.url);
@@ -152,15 +144,13 @@ export async function createPyxisLdapLookup(
     .update(JSON.stringify([url.href, settings.baseDn, settings.bindDn]))
     .digest('hex');
 
-  return {
-    sourceInstances: new Set(settings.sourceInstances),
-    cacheKey: `ldap-user-v1:${directoryHash}`,
-    async lookup(userId, signal) {
-      if (signal.aborted) {
-        return undefined;
-      }
-
-      const client = new Client({
+  const pool = new Pool<Client>({
+    min: 0,
+    max: MAX_CONNECTIONS,
+    acquireTimeoutMillis: 8000,
+    idleTimeoutMillis: CONNECTION_IDLE_MS,
+    create: async () =>
+      new Client({
         url: url.href,
         autoRebind: true,
         connectTimeout: 3000,
@@ -170,11 +160,52 @@ export async function createPyxisLdapLookup(
           rejectUnauthorized: true,
           servername: isIP(hostname) ? undefined : hostname,
         },
-      });
+      }),
+    destroy: client => client.unbind(),
+  });
+  let closing: Promise<void> | undefined;
+  let retryBindAt = 0;
 
+  const ensureBound = async (client: Client): Promise<boolean> => {
+    if (client.isBound) {
+      return true;
+    }
+    if (Date.now() < retryBindAt) {
+      return false;
+    }
+    try {
+      await client.bind(settings.bindDn, settings.bindPassword);
+      return true;
+    } catch (error) {
+      retryBindAt = Date.now() + BIND_RETRY_MS;
+      await client.unbind().catch(() => {});
+      throw error;
+    }
+  };
+
+  return {
+    sourceInstances: new Set(settings.sourceInstances),
+    cacheKey: `ldap-user-v1:${directoryHash}`,
+    close() {
+      closing ??= pool.destroy().then(() => {});
+      return closing;
+    },
+    async lookup(userId, signal) {
+      if (closing || signal.aborted) {
+        return undefined;
+      }
+
+      // Lease a session exclusively so connections and reconnect binds are serialized per client.
+      const acquisition = pool.acquire();
+      const cancel = () => acquisition.abort();
+      signal.addEventListener('abort', cancel, { once: true });
+      let client: Client | undefined;
       try {
-        await client.bind(settings.bindDn, settings.bindPassword);
-        if (signal.aborted) {
+        client = await acquisition.promise;
+        if (closing || signal.aborted || !(await ensureBound(client))) {
+          return undefined;
+        }
+        if (closing || signal.aborted) {
           return undefined;
         }
 
@@ -192,7 +223,12 @@ export async function createPyxisLdapLookup(
           },
         );
 
-        if (searchReferences.length || searchEntries.length > 1) {
+        if (
+          closing ||
+          signal.aborted ||
+          searchReferences.length ||
+          searchEntries.length > 1
+        ) {
           return undefined;
         }
 
@@ -209,8 +245,16 @@ export async function createPyxisLdapLookup(
           displayName: singleAttribute(entry, 'cn'),
           email: singleAttribute(entry, 'rhatPrimaryMail'),
         });
+      } catch (error) {
+        if (closing || signal.aborted) {
+          return undefined;
+        }
+        throw error;
       } finally {
-        await client.unbind().catch(() => {});
+        signal.removeEventListener('abort', cancel);
+        if (client) {
+          pool.release(client);
+        }
       }
     },
   };

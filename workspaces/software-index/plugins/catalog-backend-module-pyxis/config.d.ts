@@ -51,9 +51,6 @@ export interface Config {
       /** @visibility secret */
       bindPassword: string;
       caFile?: string;
-      certificateFile?: string;
-      /** @visibility secret */
-      keyFile?: string;
     };
     providers?: {
       /** @visibility backend */
