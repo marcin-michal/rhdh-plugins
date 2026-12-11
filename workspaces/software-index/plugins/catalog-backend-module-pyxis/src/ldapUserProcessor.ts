@@ -40,11 +40,18 @@ const RETRY_INTERVAL_MS = 5 * 60 * 1000;
 const cacheSchema = z.object({
   nextLookupAt: z.number().int().nonnegative(),
   result: ldapLookupResultSchema.nullable(),
+  notFoundSince: z.number().nonnegative().optional(),
+  observedAt: z.number().nonnegative().optional(),
+  pending: z
+    .array(z.object({ observedAt: z.number(), notFoundSince: z.number() }))
+    .optional(),
+  retryAt: z.number().optional(),
 });
 
 function applyResult(
   entity: UserEntity,
   result: LdapLookupResult | null,
+  evidence?: { notFoundSince?: number; observedAt?: number },
 ): Entity {
   if (!result) {
     return entity;
@@ -54,6 +61,13 @@ function applyResult(
   const spec: JsonObject = { ...entity.spec };
   if (result.state === 'not-found') {
     spec.ldap = { notFound: true };
+    if (
+      evidence?.observedAt !== undefined &&
+      evidence.notFoundSince !== undefined
+    ) {
+      spec.ldap.observedAt = new Date(evidence.observedAt).toISOString();
+      spec.ldap.notFoundSince = new Date(evidence.notFoundSince).toISOString();
+    }
     return { ...entity, spec };
   }
 
@@ -81,6 +95,12 @@ export class PyxisLdapUserProcessor implements CatalogProcessor {
     private readonly shutdown: AbortSignal,
     private readonly logger: LoggerService,
     private readonly now: () => number = Date.now,
+    private readonly onMissing?: (observation: {
+      sourceInstance: string;
+      userId: string;
+      notFoundSince: string;
+      observedAt: string;
+    }) => Promise<void>,
   ) {}
 
   getProcessorName(): string {
@@ -113,27 +133,79 @@ export class PyxisLdapUserProcessor implements CatalogProcessor {
     const parsed = cacheSchema.safeParse(await cache.get(this.ldap.cacheKey));
     const cached = parsed.success ? parsed.data : undefined;
     const previous = cached?.result ?? null;
-    if (this.shutdown.aborted || (cached && this.now() < cached.nextLookupAt)) {
-      return applyResult(entity, previous);
+    const now = this.now();
+    const lookupDue = !cached || now >= cached.nextLookupAt;
+    const pending = cached?.pending ?? [];
+    const retryDue = pending.length > 0 && now >= (cached?.retryAt ?? 0);
+    if (this.shutdown.aborted || (!lookupDue && !retryDue)) {
+      return applyResult(entity, previous, this.onMissing ? cached : undefined);
     }
 
     let lookup: LdapLookupResult | undefined;
-    try {
-      lookup = await this.ldap.lookup(userId, this.shutdown);
-    } catch {
-      this.logger.debug('Pyxis LDAP user lookup failed');
+    if (lookupDue) {
+      try {
+        lookup = await this.ldap.lookup(userId, this.shutdown);
+      } catch {
+        this.logger.debug('Pyxis LDAP user lookup failed');
+      }
     }
-
-    if (this.shutdown.aborted) {
-      return applyResult(entity, previous);
-    }
+    if (this.shutdown.aborted)
+      return applyResult(entity, previous, this.onMissing ? cached : undefined);
 
     const result = lookup ?? previous;
-    await cache.set(this.ldap.cacheKey, {
-      nextLookupAt:
-        this.now() + (lookup ? REFRESH_INTERVAL_MS : RETRY_INTERVAL_MS),
+    const observedAt = lookup ? this.now() : cached?.observedAt;
+    const notFoundSince =
+      previous?.state === 'not-found'
+        ? cached?.notFoundSince ?? observedAt
+        : observedAt;
+    if (
+      this.onMissing &&
+      lookup?.state === 'not-found' &&
+      observedAt !== undefined &&
+      notFoundSince !== undefined
+    ) {
+      // Refresh the same undelivered absence through an outage. Keep separate
+      // episodes if the user recovers and goes missing again before capture.
+      const last = pending[pending.length - 1];
+      if (last?.notFoundSince === notFoundSince) last.observedAt = observedAt;
+      else pending.push({ observedAt, notFoundSince });
+    }
+    if (this.onMissing && (retryDue || lookupDue)) {
+      while (pending.length) {
+        const [event] = pending;
+        try {
+          await this.onMissing({
+            sourceInstance: instance,
+            userId,
+            observedAt: new Date(event.observedAt).toISOString(),
+            notFoundSince: new Date(event.notFoundSince).toISOString(),
+          });
+          pending.shift();
+        } catch {
+          this.logger.warn(
+            'Pyxis missing-member notification capture will be retried',
+          );
+          break;
+        }
+      }
+    }
+
+    const next = {
       result,
-    });
-    return applyResult(entity, result);
+      nextLookupAt: lookupDue
+        ? now + (lookup ? REFRESH_INTERVAL_MS : RETRY_INTERVAL_MS)
+        : cached.nextLookupAt,
+      ...(this.onMissing &&
+      result?.state === 'not-found' &&
+      observedAt !== undefined &&
+      notFoundSince !== undefined
+        ? { observedAt, notFoundSince }
+        : {}),
+      ...(this.onMissing && pending.length
+        ? { pending, retryAt: now + RETRY_INTERVAL_MS }
+        : {}),
+    };
+    await cache.set(this.ldap.cacheKey, next);
+    return applyResult(entity, result, next);
   }
 }

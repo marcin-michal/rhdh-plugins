@@ -16,6 +16,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { NotificationEdition } from '../components/notifications/NotificationEdition';
 import { Box, Flex } from '@backstage/ui';
 import {
   isSoftwareIndexCategory,
@@ -45,6 +46,16 @@ const categoryOptions: SoftwareIndexKindOption[] = softwareIndexCategories.map(
 
 /** Dedicated source-scoped catalog page. @public */
 export function SoftwareIndexPage() {
+  const { search } = useLocation();
+  const edition = new URLSearchParams(search).get('edition');
+  return edition === null ? (
+    <CatalogPage />
+  ) : (
+    <NotificationEdition id={edition} />
+  );
+}
+
+function CatalogPage() {
   const location = useLocation();
   const navigate = useNavigate();
   const state = useMemo(

@@ -15,6 +15,7 @@
  */
 
 import { createApp } from '@backstage/frontend-defaults';
+import notifications from '@backstage/plugin-notifications/alpha';
 import catalog from '@backstage/plugin-catalog/alpha';
 import softwareIndex from '@red-hat-developer-hub/backstage-plugin-software-index/alpha';
 import { developmentFeatures } from './developmentFeatures';
@@ -22,5 +23,5 @@ import { developmentFeatures } from './developmentFeatures';
 // The built-in Catalog API and guest sign-in use the configured backend.
 // Only the explicit demo configuration replaces them with in-memory fixtures.
 export default createApp({
-  features: [catalog, softwareIndex, developmentFeatures],
+  features: [catalog, softwareIndex, notifications, developmentFeatures],
 });

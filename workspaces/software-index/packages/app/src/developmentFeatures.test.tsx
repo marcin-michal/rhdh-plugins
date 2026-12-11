@@ -20,6 +20,7 @@ import { MockConfigApi } from '@backstage/test-utils';
 import { discoveryApiRef, fetchApiRef } from '@backstage/core-plugin-api';
 import { createApp } from '@backstage/frontend-defaults';
 import {
+  act,
   fireEvent,
   render as renderRoot,
   screen,
@@ -105,19 +106,40 @@ describe('development catalog modes', () => {
             config: new MockConfigApi({
               app: { baseUrl: 'http://localhost:3000' },
               backend: { baseUrl: 'http://localhost:7007' },
+              softwareIndex: { demo: true, notifications: { enabled: false } },
             }),
           }),
         },
       });
       renderRoot(app.createRoot());
       await screen.findByRole('link', { name: 'Listing 1' });
-      fireEvent.click(screen.getByRole('columnheader', { name: 'Name' }));
-      await waitFor(() =>
-        expect(screen.getAllByRole('row')[1]).toHaveTextContent('Listing 2'),
+      expect(screen.getAllByRole('row')[1]).toHaveTextContent('Listing 1');
+      fireEvent.change(
+        screen.getByRole('textbox', { name: 'Search by name' }),
+        {
+          target: { value: 'Listing 2' },
+        },
       );
+      await waitFor(() => {
+        expect(screen.getAllByRole('row')[1]).toHaveTextContent('Listing 2');
+        expect(
+          screen.queryByRole('link', { name: 'Listing 1' }),
+        ).not.toBeInTheDocument();
+      });
       expect(screen.getByLabelText('Demo mode')).toHaveTextContent(
         'synthetic catalog data',
       );
+      act(() => {
+        window.history.pushState(
+          null,
+          '',
+          '/software-index?edition=0d561f2e-0997-494b-b770-78fe05befc21',
+        );
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      });
+      expect(
+        await screen.findByText('This digest is unavailable.'),
+      ).toBeInTheDocument();
       expect(fetch).not.toHaveBeenCalled();
     } finally {
       globalThis.fetch = originalFetch;

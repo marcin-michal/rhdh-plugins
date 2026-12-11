@@ -14,10 +14,14 @@
   },
   "dependencies": {
     "@backstage/backend-defaults": "0.16.0",
+    "@backstage/backend-plugin-api": "1.8.0",
     "@backstage/plugin-auth-backend": "0.27.3",
     "@backstage/plugin-auth-backend-module-guest-provider": "0.2.17",
     "@backstage/plugin-catalog-backend": "3.5.0",
-    "@red-hat-developer-hub/backstage-plugin-catalog-backend-module-pyxis": "workspace:^"
+    "@backstage/plugin-notifications-backend": "0.6.3",
+    "@backstage/plugin-notifications-backend-module-email": "0.3.19",
+    "@red-hat-developer-hub/backstage-plugin-catalog-backend-module-pyxis": "workspace:^",
+    "@red-hat-developer-hub/backstage-plugin-software-index-backend": "workspace:^"
   },
   "devDependencies": {
     "@backstage/backend-test-utils": "1.11.1",

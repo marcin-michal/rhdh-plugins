@@ -14,10 +14,33 @@
  * limitations under the License.
  */
 
+import {
+  coreServices,
+  createBackendFeatureLoader,
+} from '@backstage/backend-plugin-api';
+import notifications from '@backstage/plugin-notifications-backend';
+import softwareIndex from '@red-hat-developer-hub/backstage-plugin-software-index-backend';
 import auth from '@backstage/plugin-auth-backend';
 import guest from '@backstage/plugin-auth-backend-module-guest-provider';
 import catalog from '@backstage/plugin-catalog-backend';
 import pyxis from '@red-hat-developer-hub/backstage-plugin-catalog-backend-module-pyxis';
 
 // Shared by the development backend and its authentication integration test.
-export const backendFeatures = [auth, guest, catalog, pyxis];
+const email = createBackendFeatureLoader({
+  deps: { config: coreServices.rootConfig },
+  *loader({ config }) {
+    if (config.has('notifications.processors.email')) {
+      yield import('@backstage/plugin-notifications-backend-module-email');
+    }
+  },
+});
+
+export const backendFeatures = [
+  auth,
+  guest,
+  catalog,
+  pyxis,
+  softwareIndex,
+  notifications,
+  email,
+];

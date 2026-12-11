@@ -20,21 +20,26 @@ import {
   rmSync,
   writeFileSync,
   readFileSync,
+  readdirSync,
   copyFileSync,
 } from 'node:fs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+import { dirname, resolve } from 'node:path';
 const sourceHash = sourceState();
 const target = process.argv[2] ?? 'backend';
+const pluginDirectories = {
+  backend: 'plugins/catalog-backend-module-pyxis',
+  frontend: 'plugins/software-index',
+  notifications: 'plugins/software-index-backend',
+};
 assert(
-  ['backend', 'frontend'].includes(target),
-  'Expected backend or frontend',
+  Object.hasOwn(pluginDirectories, target),
+  'Expected backend, frontend or notifications',
 );
 const frontend = target === 'frontend';
-const directory = resolve(
-  frontend ? 'plugins/software-index' : 'plugins/catalog-backend-module-pyxis',
-);
+const directory = resolve(pluginDirectories[target]);
 const cli = resolve('node_modules/@red-hat-developer-hub/cli/bin/rhdh-cli');
 assert.equal(
   JSON.parse(
@@ -138,10 +143,35 @@ if (frontend) {
   );
   assert.equal(legacyTests.status, 0, 'Classic frontend adapter tests failed');
 }
+if (target === 'notifications') {
+  const exported = resolve(directory, 'dist-dynamic');
+  const manifest = JSON.parse(readFileSync(resolve(exported, 'package.json')));
+  const load = createRequire(resolve(exported, 'package.json'));
+  const entry = load.resolve(resolve(exported, manifest.main));
+  assert.equal(load(entry).default?.$$type, '@backstage/BackendFeature');
+  // The application loads migrations relative to its built plugin entrypoint.
+  const migrationDirectory = resolve(dirname(entry), '../migrations');
+  const migrations = readdirSync(resolve(directory, 'migrations'));
+  assert(
+    migrations.length > 0,
+    'Missing Software Index notification migrations',
+  );
+  for (const name of migrations) {
+    const path = resolve(migrationDirectory, name);
+    assert.deepEqual(
+      readFileSync(path),
+      readFileSync(resolve(directory, 'migrations', name)),
+    );
+    assert.equal(typeof load(path).up, 'function');
+  }
+}
+
 assert.equal(sourceState(), sourceHash, 'Source changed during export');
 
 mkdirSync('release-evidence', { recursive: true });
 writeFileSync(
-  `release-evidence/${frontend ? 'frontend-' : ''}export-source-state.json`,
+  `release-evidence/${
+    target === 'backend' ? '' : `${target}-`
+  }export-source-state.json`,
   JSON.stringify({ sourceHash }),
 );

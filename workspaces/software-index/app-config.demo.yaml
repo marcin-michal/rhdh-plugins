@@ -3,3 +3,5 @@ app:
   title: Software Index demo
 softwareIndex:
   demo: true
+  notifications:
+    enabled: false

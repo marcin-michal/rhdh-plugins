@@ -33,6 +33,7 @@ import {
 } from '../../model/softwareIndexChi';
 import { AsyncState } from '../shared/AsyncState';
 import { ChiObservationMetadata } from '../shared/ChiObservationMetadata';
+import { GradeNotifications } from '../notifications/GradeNotifications';
 import { DetailCard } from '../shared/DetailCard';
 import {
   GradeSectionTable,
@@ -134,6 +135,7 @@ function ListingGrades({ entity }: { entity: Entity }) {
   });
   return (
     <GradesContent
+      entity={entity}
       related={related}
       empty="No repositories are linked to this product listing."
     />
@@ -152,7 +154,7 @@ function RepositoryGrades({ entity }: { entity: Entity }) {
     [entities],
   );
 
-  return <GradesContent related={related} />;
+  return <GradesContent entity={entity} related={related} />;
 }
 
 function TeamGrades({ entity }: { entity: Entity }) {
@@ -161,6 +163,7 @@ function TeamGrades({ entity }: { entity: Entity }) {
   });
   return (
     <GradesContent
+      entity={entity}
       related={related}
       empty="No repositories are owned by or linked to this team."
     />
@@ -168,9 +171,11 @@ function TeamGrades({ entity }: { entity: Entity }) {
 }
 
 function GradesContent({
+  entity,
   related,
   empty = 'No repository observations available.',
 }: {
+  entity: Entity;
   related: RelatedState;
   empty?: string;
 }) {
@@ -213,6 +218,7 @@ function GradesContent({
   return (
     <DetailCard title="Container Health Index">
       <Flex direction="column" gap="4">
+        <GradeNotifications entity={entity} />
         <ChiObservationMetadata
           latestObservationAt={softwareIndexData.latestObservationAt}
         />

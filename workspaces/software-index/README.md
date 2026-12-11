@@ -3,10 +3,12 @@
 Software Index helps product, program management, and engineering teams find
 owners and track container health for Red Hat products and repositories. It
 reads inventory from Pyxis and targets RHDH 1.10.3 / Backstage 1.49.4. The
-workspace contains five private plugin packages and a local frontend/backend app.
+workspace contains six private plugin packages and a local frontend/backend app.
 
 - `software-index` provides paginated catalog browsing, entity details and
   repository grade views for both classic and new Backstage frontend systems.
+- `software-index-backend` captures grade and LDAP changes, stores personal
+  subscriptions and submits digests through Backstage Notifications.
 - `software-index-common` defines neutral source identities, read envelopes
   and associations.
 - `pyxis-common` defines source projections, admission, roster, host-binding
@@ -109,6 +111,62 @@ five minutes on a subsequent pass.
 
 Each backend process reuses up to two bound LDAP sessions. Idle sessions close
 after one minute. A failed connection or bind pauses new binds for 30 seconds.
+
+### Personal notifications
+
+The development configuration captures observations in the Software Index
+backend. Enable CHI for each monitored Pyxis provider. The first usable read
+establishes a quiet baseline. Later reads record newly scheduled drops and
+confirmed worsening of the same selected image and architecture. Catalog
+refreshes and detection share the same Pyxis read and cadence.
+
+Each signed-in user can choose Follow, Mute or Default on the Grades tab of a
+repository, listing or team. Members of the owning team follow its repositories
+by default. A personal repository mute overrides every subscription path. The sender assumes
+this host makes all managed repositories readable by every signed-in user. It
+rechecks active identities, overrides and CHI visibility, and verifies current
+Pyxis team membership before sending a team-based alert. An LDAP
+address must uniquely match a host User's `spec.profile.email`. Set
+`softwareIndex.notifications.trustedUserOrigins` to limit LDAP matches to
+specific catalog origin locations.
+
+A confirmed missing LDAP ID adds a notice for its teammates to the next digest.
+A continuing absence becomes eligible again after seven days and a new confirmed
+lookup. A recovered or removed member drops out of the pending digest.
+
+Install the Software Index backend alongside the catalog module and frontend.
+`yarn export-dynamic:notifications` builds its RHDH dynamic package. The
+development backend includes Backstage Notifications and loads its email
+processor when email is configured. On RHDH, enable the Notifications backend,
+email processor and frontend inbox. Use a persistent plugin database shared by
+all replicas. The default in-memory development database lasts one process.
+
+```yaml
+softwareIndex:
+  notifications:
+    enabled: true
+    deliveryEnabled: true
+notifications:
+  processors:
+    email:
+      sender: ${SOFTWARE_INDEX_EMAIL_SENDER}
+      transportConfig:
+        transport: smtp
+        hostname: ${SMTP_HOST}
+        port: 587
+        requireTls: true
+        username: ${SMTP_USERNAME}
+        password: ${SMTP_PASSWORD}
+```
+
+The sender closes editions at 00:00 and 12:00 UTC. One nonempty edition makes
+one Backstage submission per user across all sources. Backstage applies the
+user's Web and Email channel preferences. A large digest links to its complete
+signed-in edition. With `deliveryEnabled: false`, capture continues and earlier
+events stay suppressed when sending starts. An accepted submission confirms
+handoff to Backstage. Check the email processor and SMTP transport for delivery.
+An interrupted remote submission is recorded as `outcome_unknown` in the
+`notification_edition` table for investigation before any resend.
 
 ### Catalog identity during upgrades
 

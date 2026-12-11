@@ -24,6 +24,7 @@ import {
   RepositoryChiReader,
   readPyxisConfig,
 } from '@red-hat-developer-hub/backstage-plugin-pyxis-node';
+import { NotificationClient } from './notificationClient';
 import { CatalogInventory } from './catalogInventory';
 import { PyxisChiProcessor, type PyxisChiRuntime } from './chiProcessor';
 import { createPyxisLdapLookup } from './ldap';
@@ -65,6 +66,12 @@ export const catalogModulePyxis = createBackendModule({
         const chiRuntimes: Record<string, PyxisChiRuntime> = {};
         const shutdown = new AbortController();
 
+        const notifications = config.getOptionalBoolean(
+          'softwareIndex.notifications.enabled',
+        )
+          ? new NotificationClient(auth, discovery, shutdown.signal)
+          : undefined;
+
         lifecycle.addShutdownHook(async () => {
           shutdown.abort();
           await Promise.all([
@@ -86,13 +93,15 @@ export const catalogModulePyxis = createBackendModule({
             clients.push(client);
 
             chiRuntimes[sourceInstance] = {
-              reader: new RepositoryChiReader(
-                sourceInstance,
-                client,
-                sourceConfig,
-                providerConfig.chi,
-                providerConfig.vendorPolicy,
-              ),
+              reader:
+                notifications ??
+                new RepositoryChiReader(
+                  sourceInstance,
+                  client,
+                  sourceConfig,
+                  providerConfig.chi,
+                  providerConfig.vendorPolicy,
+                ),
               chi: providerConfig.chi,
               provider: providerConfig,
             };
@@ -126,7 +135,14 @@ export const catalogModulePyxis = createBackendModule({
         );
         if (ldap) {
           catalog.addProcessor(
-            new PyxisLdapUserProcessor(ldap, shutdown.signal, logger),
+            new PyxisLdapUserProcessor(
+              ldap,
+              shutdown.signal,
+              logger,
+              undefined,
+              notifications &&
+                (observation => notifications.missingMember(observation)),
+            ),
           );
         }
       },

@@ -35,3 +35,6 @@ auth:
     guest: {}
 softwareIndex:
   demo: false
+  notifications:
+    enabled: true
+    deliveryEnabled: false

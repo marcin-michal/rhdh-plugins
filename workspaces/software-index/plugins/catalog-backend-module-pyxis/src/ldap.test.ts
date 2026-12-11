@@ -322,7 +322,9 @@ describe('Pyxis LDAP user processor', () => {
     );
   });
 
-  function setup() {
+  function setup(
+    onMissing?: ConstructorParameters<typeof PyxisLdapUserProcessor>[4],
+  ) {
     const values = new Map<string, JsonValue>();
     const cache: CatalogProcessorCache = {
       async get<Item extends JsonValue>(key: string) {
@@ -347,6 +349,7 @@ describe('Pyxis LDAP user processor', () => {
       new AbortController().signal,
       mockServices.logger.mock(),
       () => now,
+      onMissing,
     );
     return {
       lookup,
@@ -422,7 +425,10 @@ describe('Pyxis LDAP user processor', () => {
     const missing = await process();
     expect(missing).toEqual({
       ...user,
-      spec: { ...user.spec, ldap: { notFound: true } },
+      spec: {
+        ...user.spec,
+        ldap: { notFound: true },
+      },
     });
     advance(oneHour - 1);
     await expect(process()).resolves.toEqual(missing);
@@ -448,5 +454,47 @@ describe('Pyxis LDAP user processor', () => {
     await expect(process()).resolves.toMatchObject({
       spec: { ldap: { notFound: true } },
     });
+  });
+
+  it('advances the last confirmation only on an authoritative LDAP result', async () => {
+    const { lookup, process, advance } = setup(jest.fn());
+    lookup
+      .mockResolvedValueOnce({ state: 'not-found' })
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce({ state: 'not-found' });
+    const first = await process();
+    advance(oneHour);
+    await expect(process()).resolves.toEqual(first);
+    advance(fiveMinutes);
+    await expect(process()).resolves.toMatchObject({
+      spec: {
+        ldap: {
+          observedAt: new Date(oneHour + fiveMinutes).toISOString(),
+          notFoundSince: new Date(0).toISOString(),
+        },
+      },
+    });
+  });
+  it('publishes the LDAP result during a capture outage and retries the same event before the next lookup', async () => {
+    const onMissing = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue(undefined);
+    const { lookup, process, advance } = setup(onMissing);
+    lookup
+      .mockResolvedValueOnce({ state: 'not-found' })
+      .mockResolvedValueOnce(undefined);
+    const missing = await process();
+    expect(missing.spec?.ldap).toMatchObject({ notFound: true });
+    expect(onMissing).toHaveBeenCalledTimes(1);
+    await process();
+    expect(onMissing).toHaveBeenCalledTimes(1);
+    advance(fiveMinutes);
+    await expect(process()).resolves.toEqual(missing);
+    expect(lookup).toHaveBeenCalledTimes(1);
+    expect(onMissing.mock.calls[0]).toEqual(onMissing.mock.calls[1]);
+    advance(oneHour);
+    await expect(process()).resolves.toEqual(missing);
+    expect(onMissing).toHaveBeenCalledTimes(2);
   });
 });

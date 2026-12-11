@@ -23,6 +23,7 @@
     "@backstage/plugin-app-react": "0.2.1",
     "@backstage/plugin-catalog": "2.0.1",
     "@backstage/plugin-catalog-react": "2.1.1",
+    "@backstage/plugin-notifications": "0.5.15",
     "@backstage/ui": "0.13.2",
     "@red-hat-developer-hub/backstage-plugin-pyxis-common": "workspace:^",
     "@red-hat-developer-hub/backstage-plugin-software-index": "workspace:^",
